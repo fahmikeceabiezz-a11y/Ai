@@ -1,0 +1,322 @@
+
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Belajar-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "AIBelajar"
+include(":app")
+
+plugins {
+    id("com.android.application") version "8.7.3" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+}
+
+org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+android.useAndroidX=true
+kotlin.code.style=official
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "id.ai.belajar"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "id.ai.belajar"
+        minSdk = 23
+        targetSdk = 28
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+}
+
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+
+    <application
+        android:allowBackup="true"
+        android:label="AI Belajar"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+
+        </activity>
+
+        <service
+            android:name=".FloatingService"
+            android:exported="false"
+            android:stopWithTask="false"/>
+
+    </application>
+</manifest>
+
+package id.ai.belajar
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+class ChatStore(context: Context) :
+    SQLiteOpenHelper(context, "chat.db", null, 1) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE chats (" +
+            "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+            "role TEXT, message TEXT, created_at INTEGER)"
+        )
+    }
+
+    override fun onUpgrade(
+        db: SQLiteDatabase,
+        oldVersion: Int,
+        newVersion: Int
+    ) {}
+
+    fun add(role: String, message: String) {
+        writableDatabase.execSQL(
+            "INSERT INTO chats(role,message,created_at) VALUES(?,?,?)",
+            arrayOf(role, message, System.currentTimeMillis())
+        )
+    }
+
+    fun history(): String {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT role,message FROM chats ORDER BY id DESC LIMIT 30",
+            null
+        )
+
+        val rows = mutableListOf<String>()
+
+        while (cursor.moveToNext()) {
+            rows.add("${cursor.getString(0)}: ${cursor.getString(1)}")
+        }
+
+        cursor.close()
+        return rows.asReversed().joinToString("\n")
+    }
+}
+
+package id.ai.belajar
+
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+object AiClient {
+
+    const val BACKEND_URL =
+        "https://GANTI-DENGAN-URL-BACKEND/chat"
+
+    fun ask(
+        prompt: String,
+        callback: (String) -> Unit
+    ) {
+        Thread {
+            val answer = try {
+                val connection =
+                    URL(BACKEND_URL).openConnection()
+                        as HttpURLConnection
+
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 20000
+                connection.readTimeout = 30000
+                connection.doOutput = true
+
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json"
+                )
+
+                val body = JSONObject()
+                    .put("message", prompt)
+                    .toString()
+
+                connection.outputStream.use {
+                    it.write(body.toByteArray())
+                }
+
+                val stream =
+                    if (connection.responseCode in 200..299)
+                        connection.inputStream
+                    else connection.errorStream
+
+                val response =
+                    stream.bufferedReader().use { it.readText() }
+
+                connection.disconnect()
+
+                JSONObject(response).optString(
+                    "reply",
+                    "AI belum memberikan jawaban."
+                )
+
+            } catch (e: Exception) {
+                "Koneksi AI gagal: ${e.message}"
+            }
+
+            callback(answer)
+        }.start()
+    }
+}
+
+{
+  "name": "ai-belajar",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
+
+import express from "express";
+
+const app = express();
+app.use(express.json());
+
+app.get("/", (req, res) => {
+    res.json({ status: "AI Belajar aktif" });
+});
+
+app.post("/chat", async (req, res) => {
+    try {
+        const message = String(
+            req.body?.message || ""
+        ).trim();
+
+        if (!message) {
+            return res.status(400).json({
+                error: "Pertanyaan kosong"
+            });
+        }
+
+        const apiKey = process.env.AI_API_KEY;
+        const apiUrl = process.env.AI_API_URL;
+        const model = process.env.AI_MODEL || "gpt-4o-mini";
+
+        if (!apiKey || !apiUrl) {
+            return res.status(503).json({
+                error: "Backend AI belum dikonfigurasi"
+            });
+        }
+
+        const response = await fetch(apiUrl, {
+            method: "POST",
+            headers: {
+                "Authorization": `Bearer ${apiKey}`,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                model,
+                messages: [
+                    {
+                        role: "system",
+                        content:
+                            "Kamu tutor sekolah yang ramah. Bantu semua mata pelajaran kecuali Matematika. Gunakan bahasa Indonesia yang mudah dipahami."
+                    },
+                    {
+                        role: "user",
+                        content: message
+                    }
+                ]
+            })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            return res.status(502).json({
+                error: "Penyedia AI mengalami kesalahan"
+            });
+        }
+
+        res.json({
+            reply:
+                data.choices?.[0]?.message?.content ||
+                "AI tidak memberikan jawaban."
+        });
+
+    } catch (error) {
+        res.status(500).json({
+            error: "Kesalahan server"
+        });
+    }
+});
+
+app.listen(process.env.PORT || 3000);
